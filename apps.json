@@ -451,15 +451,15 @@
       "icon": "habit-tracker/icon-192.png?v=2",
       "tag": "تحديث تلقائي",
       "desc": "تتبع العادات",
-      "version": "1.0.1",
-      "size": "694 KB",
-      "url": "https://github.com/medmrf-10/store/releases/download/apps-v1.0.1/28-habit-tracker.apk",
-      "vcode": 2,
+      "version": "2.0.1",
+      "size": "5.0 MB",
+      "url": "https://github.com/medmrf-10/store/releases/download/habit-tracker-v2.0.1/28-habit-tracker.apk",
+      "vcode": 4,
       "pkg": "io.medmrf.habittracker",
-      "sha256": "e30d7ae2c6be438baff1289e1cdeb203ef58da8412477650c1d6da742eab26fb",
-      "updated": "2026-11-28",
+      "sha256": "c81d4da4d8893d5e9638cce2e3ed328968b48b6d00ed3d17880cd6a2cde23a9e",
+      "updated": "2026-11-29",
       "autoUpdate": true,
-      "whatsnew": "تحديث الأيقونة بتصميم جديد محسّن"
+      "whatsnew": "إطلاق تطبيق العادات الكامل Habita مع التحديث التلقائي المباشر والتحقق ببصمة SHA-256"
     },
     {
       "slug": "calendar",
