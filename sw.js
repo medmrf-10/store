@@ -1,4 +1,4 @@
-const C='irthstore-v13';
+const C='irthstore-v14';
 const PRECACHE=[
   './',
   './index.html',
