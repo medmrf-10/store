@@ -8,7 +8,7 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
-    <application android:label="App Store" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
+    <application android:label="المتجر الشخصي" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true" android:theme="@style/Theme.Store" android:allowBackup="true">
         <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|uiMode">
             <intent-filter>

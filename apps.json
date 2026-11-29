@@ -484,14 +484,15 @@
       "icon": "app-store/icon-192.png",
       "tag": "تحديث تلقائي",
       "desc": "المتجر الشخصي",
-      "version": "1.0.0",
-      "size": "379 KB",
-      "url": "https://github.com/medmrf-10/store/releases/download/apps-v1.0.0/30-app-store.apk",
-      "vcode": 1,
+      "version": "2.0.0",
+      "size": "11.8 MB",
+      "url": "https://github.com/medmrf-10/store/releases/download/app-store-v2.0.0/30-app-store.apk",
+      "vcode": 5,
       "pkg": "io.medmrf.appstore",
-      "sha256": "d27eaec2851cdd55f255f1745c91359ea09c5ccba062e50d6c08f5a044279e9d",
-      "updated": "2026-11-27",
-      "autoUpdate": true
+      "sha256": "19fb9b23bdabb2c14cba0ac830a0479e41227f1fafe2032fa2c0df8f2ee2d305",
+      "updated": "2026-11-29",
+      "autoUpdate": true,
+      "whatsnew": "إطلاق تطبيق المتجر الشخصي الأصلي مع فحص التحديثات وزر تحديث الكل والتحقق ببصمة SHA-256"
     },
     {
       "slug": "password-manager",

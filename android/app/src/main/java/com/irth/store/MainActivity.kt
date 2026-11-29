@@ -6,8 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -49,6 +54,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 const val BASE = "https://medmrf-10.github.io/store"
@@ -59,7 +67,7 @@ data class AppEntry(
     val slug: String = "", val name: String = "", val page: String = "",
     val icon: String = "", val tag: String = "", val desc: String = "",
     val version: String = "", val size: String = "", val url: String = "",
-    val vcode: Int = 0, val pkg: String = "", val whatsnew: String = "",
+    val vcode: Int = 0, val pkg: String = "", val sha256: String = "", val whatsnew: String = "",
 )
 
 val Bg = Color(0xFF14110E); val Card = Color(0xFF1C1814); val Txt = Color(0xFFEFE6D6)
@@ -70,7 +78,11 @@ private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
 private val sjson = Json { ignoreUnknownKeys = true }
 
 suspend fun fetchCatalog(): List<AppEntry> = withContext(Dispatchers.IO) {
-    val body = client.newCall(Request.Builder().url(CATALOG).build()).execute().use { it.body?.string() ?: "" }
+    val req = Request.Builder()
+        .url("$CATALOG?t=${System.currentTimeMillis()}")
+        .header("Cache-Control", "no-cache")
+        .build()
+    val body = client.newCall(req).execute().use { it.body?.string() ?: "" }
     sjson.decodeFromString<Map<String, List<AppEntry>>>(body)["apps"] ?: emptyList()
 }
 
@@ -97,14 +109,47 @@ fun stateOf(ctx: Context, a: AppEntry): AppState {
 data class Dl(var id: Long, var prog: Float = -1f, var failed: Boolean = false)
 
 object DlHub {
-    val handled = mutableSetOf<Long>()
+    val handled: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+    val expectedHashes = ConcurrentHashMap<Long, String>()
+    private val io = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
     fun install(ctx: Context, dm: DownloadManager, id: Long) {
         if (!handled.add(id)) return
+        val appCtx = ctx.applicationContext
         val uri = dm.getUriForDownloadedFile(id) ?: return
-        ctx.startActivity(
-            Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        )
+        val expected = expectedHashes.remove(id).orEmpty().trim()
+        io.execute {
+            val verified = if (expected.isEmpty()) {
+                true
+            } else {
+                runCatching {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val r = input.read(buf)
+                            if (r <= 0) break
+                            digest.update(buf, 0, r)
+                        }
+                    } ?: return@runCatching false
+                    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                    actual.equals(expected, ignoreCase = true)
+                }.getOrDefault(false)
+            }
+            main.post {
+                if (!verified) {
+                    Toast.makeText(appCtx, "فشل التحقق من سلامة الحزمة (SHA-256)", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                runCatching {
+                    appCtx.startActivity(
+                        Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -130,7 +175,9 @@ fun enqueueApk(ctx: Context, a: AppEntry): Long {
         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
         .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, file)
         .setMimeType("application/vnd.android.package-archive")
-    return (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+    val id = (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+    if (a.sha256.isNotBlank()) DlHub.expectedHashes[id] = a.sha256
+    return id
 }
 
 fun openApp(ctx: Context, pkg: String) {
@@ -220,15 +267,43 @@ fun StoreApp() {
                 }
             }
 
+            fun ensureInstallPermission(): Boolean {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+                    toast = "فعّل إذن التثبيت من هذا المصدر ثم أعد الضغط"
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                    return false
+                }
+                return true
+            }
+
             fun startDl(a: AppEntry) {
+                if (!ensureInstallPermission()) return
                 val id = enqueueApk(ctx, a)
                 downloads[a.slug] = Dl(id)
                 sel = null
             }
 
-            val self = apps?.firstOrNull { it.slug == "appstore" }
+            fun startAllUpdates(list: List<AppEntry>) {
+                if (!ensureInstallPermission()) return
+                list.forEach { a ->
+                    val cur = downloads[a.slug]
+                    if (cur == null || cur.failed || cur.prog >= 1f) {
+                        val id = enqueueApk(ctx, a)
+                        downloads[a.slug] = Dl(id)
+                    }
+                }
+            }
+
+            val self = apps?.firstOrNull { it.slug == "app-store" || it.pkg == ctx.packageName }
             val selfUpd = self?.takeIf { it.vcode > myVcode && it.url.isNotEmpty() }
-            val updates = apps?.filter { it.slug != "appstore" && run { rev; stateOf(ctx, it) } == AppState.OUTDATED } ?: emptyList()
+            val updates = apps?.filter {
+                it.slug != "app-store" && it.pkg != ctx.packageName && run { rev; stateOf(ctx, it) } == AppState.OUTDATED
+            } ?: emptyList()
             val filtered = apps?.filter {
                 query.isBlank() || it.name.contains(query, true) || it.desc.contains(query, true)
             } ?: emptyList()
@@ -289,7 +364,7 @@ fun StoreApp() {
                         else -> CatalogView(
                             filtered, updates, query, { query = it }, downloads,
                             stateOf = { a -> rev; stateOf(ctx, a) },
-                            onPick = { sel = it }, onDl = ::startDl,
+                            onPick = { sel = it }, onDl = ::startDl, onUpdateAll = { startAllUpdates(updates) },
                             onCancel = { a -> downloads[a.slug]?.let { d ->
                                 (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(d.id)
                                 downloads.remove(a.slug)
@@ -357,7 +432,7 @@ fun StoreBar(count: Int, onRefresh: () -> Unit) {
             Icon(Icons.Filled.Storefront, null, tint = Primary, modifier = Modifier.size(26.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("App Store", color = Primary, fontWeight = FontWeight.Bold, fontSize = 21.sp)
+                Text("المتجر الشخصي", color = Primary, fontWeight = FontWeight.Bold, fontSize = 21.sp)
                 if (count > 0) Text("$count تطبيقات", color = Muted, fontSize = 11.sp)
             }
             IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, "تحديث", tint = Muted) }
@@ -415,7 +490,8 @@ fun AppIcon(a: AppEntry, size: Int) {
 fun CatalogView(
     apps: List<AppEntry>, updates: List<AppEntry>, query: String, onQuery: (String) -> Unit,
     downloads: Map<String, Dl>, stateOf: (AppEntry) -> AppState,
-    onPick: (AppEntry) -> Unit, onDl: (AppEntry) -> Unit, onCancel: (AppEntry) -> Unit, onOpen: (AppEntry) -> Unit,
+    onPick: (AppEntry) -> Unit, onDl: (AppEntry) -> Unit, onUpdateAll: () -> Unit,
+    onCancel: (AppEntry) -> Unit, onOpen: (AppEntry) -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
@@ -440,10 +516,18 @@ fun CatalogView(
         }
         if (updates.isNotEmpty()) {
             item {
-                Row(Modifier.padding(top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Icon(Icons.Filled.SystemUpdate, null, tint = Gold, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("تحديثات متاحة (${updates.size})", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "تحديثات متاحة (${updates.size})",
+                        color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SmallBtn("تحديث الكل", accent = true, onOpen = onUpdateAll)
                 }
             }
             items(updates, key = { "u-" + it.slug }) { a ->
@@ -462,7 +546,7 @@ fun CatalogView(
         }
         item {
             Text(
-                "من مشروع إرث — محتوى علمي موثوق في جيبك",
+                "المتجر الشخصي — تحديثات مباشرة وموثّقة",
                 color = Muted, fontSize = 11.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(18.dp),
             )
