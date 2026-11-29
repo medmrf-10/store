@@ -32,8 +32,8 @@ android {
         applicationId = "io.medmrf.appstore"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.0.0"
+        versionCode = 6
+        versionName = "2.0.1"
     }
     signingConfigs {
         if (hasReleaseSigning) {
